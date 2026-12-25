@@ -1,4 +1,4 @@
-"""FastMCP server exposing Excalidraw diagram tools.
+"""FastMCP server exposing Excalidraw and D2 diagram tools.
 
 Four tools:
   1. create_diagram     -- Build a new diagram from structured node/connection data
@@ -7,6 +7,7 @@ Four tools:
   4. get_diagram_info   -- Read current diagram state for LLM reasoning
 """
 
+from pathlib import Path
 from typing import Any
 
 from fastmcp import FastMCP
@@ -21,6 +22,7 @@ from arch7_mcp.core.models import (
     Node,
     RemoveConnectionOp,
     RemoveNodeOp,
+    RouteStyle,
     Subgraph,
     UpdateNodeOp,
 )
@@ -29,9 +31,11 @@ from arch7_mcp.core.validation import (
     filter_orphan_connections,
     parse_direction,
     parse_edge_style,
+    parse_route,
     parse_shape_type,
     validate_node_ids,
 )
+from arch7_mcp.engine.d2 import D2_FORMATS, save_d2
 from arch7_mcp.engine.layout import compute_layout
 from arch7_mcp.engine.renderer import build_excalidraw_file, save_excalidraw
 from arch7_mcp.parsers.mermaid import parse_mermaid
@@ -40,11 +44,23 @@ from arch7_mcp.parsers.state import apply_modifications, get_diagram_summary
 mcp = FastMCP(
     "arch7",
     instructions=(
-        "Generate Excalidraw architecture diagrams with auto-layout, "
-        "cylinder shapes (databases, topics/queues), and component-aware "
-        "styling for GCP, Confluent, Kong, Dynatrace. No API keys required."
+        "Generate architecture diagrams with auto-layout and product logos. "
+        "An output_path ending in .excalidraw gives a diagram to edit by hand; "
+        ".d2, .svg, .png, .pdf or .pptx uses D2, for finished documents. "
+        "No API keys required."
     ),
 )
+
+
+_OPEN_HINT = "Open with the VS Code Excalidraw extension or drag into excalidraw.com"
+
+
+def _save_with_d2(graph: DiagramGraph, output_path: str, warnings: list[str]) -> str:
+    source, image, problem = save_d2(graph, output_path)
+    if problem:
+        warnings.append(problem)
+    saved = f"Created D2 source at: {source}"
+    return f"{saved}\nRendered at: {image}" if image else saved
 
 
 # ---------------------------------------------------------------------------
@@ -58,10 +74,11 @@ def create_diagram(
     connections: list[dict[str, Any]],
     output_path: str,
     direction: str = "LR",
-    theme: str = "default",
+    theme: str = "clean",
     subgraphs: list[dict[str, Any]] | None = None,
+    arrows: str = "elbow",
 ) -> str:
-    """Create a new Excalidraw diagram from structured node and connection data.
+    """Create a new diagram (Excalidraw or D2) from structured node and connection data.
 
     The LLM provides a relationship map - this tool handles layout, styling,
     and rendering. No need to specify coordinates.
@@ -84,11 +101,20 @@ def create_diagram(
             - to_id (str, required): Target node id
             - label (str, optional): Edge label text
             - style (str, optional): "solid", "dashed", "dotted", "thick"
-        output_path: File path to save the .excalidraw file (e.g., "./arch.excalidraw")
+            - route (str, optional): "elbow" or "straight", for this arrow only
+        output_path: Where to save. The extension picks the drawing engine:
+            - .excalidraw: Excalidraw, editable with the mouse
+            - .d2: D2 source, plus an .svg beside it
+            - .svg, .png, .pdf, .pptx: that image drawn by D2, plus its .d2 source
+              (D2 has its own look and always uses right-angle arrows: theme and
+              arrows are ignored)
         direction: Layout direction - "LR" (left-right), "TD" (top-down),
                    "BT" (bottom-up), "RL" (right-left). Default: "LR"
-        theme: Color theme - "default", "dark", "colorful", "professional". Default: "default".
-                "professional" uses clean lines (no hand-drawn effect) and Helvetica font.
+        theme: Look - "clean" (default: one box style, logo above the name, cylinders
+                only for data stores), or the older "default" (hand-drawn, one colour
+                per technology), "dark", "colorful", "professional".
+        arrows: "elbow" (default: right angles, around the boxes), "straight" (one
+                direct line, which may cross a box) or "curved".
         subgraphs: Optional list of groups (supports nesting). Each dict has:
             - id (str, required): Group identifier
             - label (str, required): Display label for the container
@@ -130,6 +156,7 @@ def create_diagram(
             to_id=c["to_id"],
             label=c.get("label"),
             style=parse_edge_style(c.get("style"), warnings, context=f"connection[{i}]"),
+            route=parse_route(c.get("route"), warnings, context=f"connection[{i}]"),
         )
         for i, c in enumerate(connections)
     ]
@@ -152,9 +179,14 @@ def create_diagram(
         nodes=graph_nodes, edges=graph_edges, subgraphs=graph_subgraphs, direction=dir_enum
     )
 
-    layout = compute_layout(graph)
-    doc = build_excalidraw_file(layout, theme_name=theme, direction=dir_enum)
-    path = save_excalidraw(doc, output_path)
+    if Path(output_path).suffix.lower() in D2_FORMATS:
+        saved = _save_with_d2(graph, output_path, warnings)
+    else:
+        route = parse_route(arrows, warnings, context="arrows") or RouteStyle.ELBOW
+        layout = compute_layout(graph, theme_name=theme, arrows=route)
+        doc = build_excalidraw_file(layout, theme_name=theme, direction=dir_enum, arrows=route)
+        path = save_excalidraw(doc, output_path)
+        saved = f"Created diagram at: {path}\nTheme: {theme}\nArrows: {route.value}\n{_OPEN_HINT}"
 
     comp_summary = []
     for n in graph_nodes:
@@ -169,13 +201,11 @@ def create_diagram(
         warn_block = "Warnings:\n" + "\n".join(f"  - {w}" for w in warnings) + "\n\n"
 
     return (
-        f"Created diagram at: {path}\n"
+        f"{saved}\n\n"
         f"Nodes ({len(graph_nodes)}):\n" + "\n".join(comp_summary) + "\n"
         f"Connections: {len(graph_edges)}\n"
-        f"Direction: {dir_enum.value}\n"
-        f"Theme: {theme}\n\n"
+        f"Direction: {dir_enum.value}\n\n"
         f"{warn_block}"
-        f"Open with the VS Code Excalidraw extension or drag into excalidraw.com"
     )
 
 
@@ -188,9 +218,10 @@ def create_diagram(
 def mermaid_to_excalidraw(
     mermaid_syntax: str,
     output_path: str,
-    theme: str = "default",
+    theme: str = "clean",
+    arrows: str = "elbow",
 ) -> str:
-    """Convert Mermaid flowchart syntax into an Excalidraw diagram.
+    """Convert Mermaid flowchart syntax into an Excalidraw or D2 diagram.
 
     Supports the mermaid flowchart subset that AI agents commonly generate:
     - Directions: graph TD, LR, BT, RL
@@ -203,26 +234,40 @@ def mermaid_to_excalidraw(
 
     Args:
         mermaid_syntax: Mermaid flowchart source code.
-        output_path: File path to save the .excalidraw file.
-        theme: Color theme - "default", "dark", "colorful", "professional". Default: "default".
-                "professional" uses clean lines (no hand-drawn effect) and Helvetica font.
+        output_path: Where to save: .excalidraw, or .d2/.svg/.png/.pdf/.pptx for D2.
+        theme: Look - "clean" (default: one box style, logo above the name, cylinders
+                only for data stores), or the older "default" (hand-drawn, one colour
+                per technology), "dark", "colorful", "professional".
+        arrows: "elbow" (default: right angles, around the boxes), "straight" (one
+                direct line, which may cross a box) or "curved".
 
     Returns:
         Summary of the converted diagram.
     """
     graph = parse_mermaid(mermaid_syntax)
-    layout = compute_layout(graph)
-    doc = build_excalidraw_file(layout, theme_name=theme, direction=graph.direction)
-    path = save_excalidraw(doc, output_path)
+    warnings: list[str] = []
+    if Path(output_path).suffix.lower() in D2_FORMATS:
+        saved = _save_with_d2(graph, output_path, warnings)
+    else:
+        route = parse_route(arrows, warnings, context="arrows") or RouteStyle.ELBOW
+        layout = compute_layout(graph, theme_name=theme, arrows=route)
+        doc = build_excalidraw_file(
+            layout, theme_name=theme, direction=graph.direction, arrows=route
+        )
+        path = save_excalidraw(doc, output_path)
+        saved = (
+            f"Converted mermaid to excalidraw at: {path}\n"
+            f"Theme: {theme}\nArrows: {route.value}\n{_OPEN_HINT}"
+        )
+    warn_block = "".join(f"\nWarning: {w}" for w in warnings)
 
     return (
-        f"Converted mermaid to excalidraw at: {path}\n"
+        f"{saved}\n\n"
         f"Nodes: {len(graph.nodes)}\n"
         f"Connections: {len(graph.edges)}\n"
         f"Subgraphs: {len(graph.subgraphs)}\n"
-        f"Direction: {graph.direction.value}\n"
-        f"Theme: {theme}\n\n"
-        f"Open with the VS Code Excalidraw extension or drag into excalidraw.com"
+        f"Direction: {graph.direction.value}"
+        f"{warn_block}"
     )
 
 
@@ -235,7 +280,8 @@ def mermaid_to_excalidraw(
 def modify_diagram(
     file_path: str,
     operations: list[dict[str, Any]],
-    theme: str = "default",
+    theme: str | None = None,
+    arrows: str | None = None,
 ) -> str:
     """Modify an existing Excalidraw diagram created by this tool.
 
@@ -279,7 +325,8 @@ def modify_diagram(
               - from_id (str): Source node id
               - to_id (str): Target node id
 
-        theme: Color theme for re-rendering. Default: "default"
+        theme: New theme. Default: keep the one of the file.
+        arrows: New arrow route ("elbow", "straight", "curved"). Default: keep it.
 
     Returns:
         Summary of applied modifications.
@@ -336,7 +383,8 @@ def modify_diagram(
             case _:
                 return f"Error: Unknown operation type '{op_type}'"
 
-    result = apply_modifications(file_path, parsed_ops, theme=theme)
+    route = parse_route(arrows, warnings, context="arrows")
+    result = apply_modifications(file_path, parsed_ops, theme=theme, arrows=route)
     if warnings:
         result += "\n\nWarnings:\n" + "\n".join(f"  - {w}" for w in warnings)
     return result

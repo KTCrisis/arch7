@@ -8,14 +8,18 @@ import tempfile
 
 import pytest
 
-from arch7_mcp.server import mcp
+from arch7_mcp import server
 
-# Extract the raw functions from FastMCP tool wrappers
-_tools = mcp._tool_manager._tools
-create_diagram = _tools["create_diagram"].fn
-mermaid_to_excalidraw = _tools["mermaid_to_excalidraw"].fn
-modify_diagram = _tools["modify_diagram"].fn
-get_diagram_info = _tools["get_diagram_info"].fn
+
+def _raw(tool):
+    """FastMCP 2 wraps the function in a tool object, FastMCP 3 returns it as is."""
+    return getattr(tool, "fn", tool)
+
+
+create_diagram = _raw(server.create_diagram)
+mermaid_to_excalidraw = _raw(server.mermaid_to_excalidraw)
+modify_diagram = _raw(server.modify_diagram)
+get_diagram_info = _raw(server.get_diagram_info)
 
 
 @pytest.fixture

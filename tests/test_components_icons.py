@@ -13,6 +13,7 @@ from arch7_mcp.core.components import (
 from arch7_mcp.core.icons import (
     _COMPONENT_TO_ICON,
     _ICON_PATHS,
+    _build_svg,
     get_icon_data_url,
     has_icon,
 )
@@ -102,7 +103,7 @@ class TestIconRegistry:
 
     def test_all_mappings_point_to_existing_icons(self):
         for comp, slug in _COMPONENT_TO_ICON.items():
-            assert slug in _ICON_PATHS, f"Mapping '{comp}' -> '{slug}' but '{slug}' not in _ICON_PATHS"
+            assert _build_svg(slug), f"Mapping '{comp}' -> '{slug}' has no icon"
 
 
 class TestHasIcon:

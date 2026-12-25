@@ -22,6 +22,7 @@ from arch7_mcp.core.models import (
     NodeMetadata,
     RemoveConnectionOp,
     RemoveNodeOp,
+    RouteStyle,
     ThemeName,
     UpdateNodeOp,
 )
@@ -107,11 +108,17 @@ def _metadata_to_graph(meta: DiagramMetadata) -> DiagramGraph:
             component_type=nm.component_type,
             color=nm.color,
             planned=nm.planned,
+            shape=nm.shape,
         )
         for nm in meta.nodes.values()
     ]
-    edges = [Edge(from_id=c.from_id, to_id=c.to_id, label=c.label) for c in meta.connections]
-    return DiagramGraph(nodes=nodes, edges=edges, direction=meta.direction)
+    edges = [
+        Edge(from_id=c.from_id, to_id=c.to_id, label=c.label, style=c.style, route=c.route)
+        for c in meta.connections
+    ]
+    return DiagramGraph(
+        nodes=nodes, edges=edges, subgraphs=meta.subgraphs, direction=meta.direction
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -122,9 +129,12 @@ def _metadata_to_graph(meta: DiagramMetadata) -> DiagramGraph:
 def apply_modifications(
     file_path: str | Path,
     operations: list[ModifyOperation],
-    theme: ThemeName | str = ThemeName.DEFAULT,
+    theme: ThemeName | str | None = None,
+    arrows: RouteStyle | None = None,
 ) -> str:
     """Apply a list of modification operations to an existing diagram.
+
+    Theme and arrows stay as they are in the file unless given.
 
     Returns a summary string describing what was changed.
     """
@@ -161,8 +171,12 @@ def apply_modifications(
                 changes.append(f"Removed connection {op.from_id} -> {op.to_id}")
 
     graph = _metadata_to_graph(meta)
-    layout = compute_layout(graph)
-    doc = build_excalidraw_file(layout, theme_name=theme, direction=meta.direction)
+    theme = theme or meta.theme
+    arrows = arrows or meta.arrows
+    layout = compute_layout(graph, theme_name=theme, arrows=arrows)
+    doc = build_excalidraw_file(
+        layout, theme_name=theme, direction=meta.direction, arrows=arrows
+    )
     save_excalidraw(doc, file_path)
 
     summary = f"Applied {len(changes)} operation(s) to {Path(file_path).name}:\n"
@@ -177,11 +191,14 @@ def _apply_add_node(meta: DiagramMetadata, op: AddNodeOp) -> None:
         component_type=op.component_type,
         color=op.color,
         planned=op.planned,
+        shape=op.shape,
     )
 
 
 def _apply_remove_node(meta: DiagramMetadata, op: RemoveNodeOp) -> None:
     meta.nodes.pop(op.id, None)
+    for sg in meta.subgraphs:
+        sg.node_ids = [nid for nid in sg.node_ids if nid != op.id]
     meta.connections = [c for c in meta.connections if c.from_id != op.id and c.to_id != op.id]
 
 

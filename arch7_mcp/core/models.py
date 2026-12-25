@@ -43,9 +43,18 @@ class EdgeStyle(str, Enum):
     THICK = "thick"
 
 
+class RouteStyle(str, Enum):
+    """How arrows travel between nodes."""
+
+    ELBOW = "elbow"  # right angles, around the nodes
+    STRAIGHT = "straight"  # one direct line
+    CURVED = "curved"  # the original smooth arrows
+
+
 class ThemeName(str, Enum):
     """Available color themes."""
 
+    CLEAN = "clean"
     DEFAULT = "default"
     DARK = "dark"
     COLORFUL = "colorful"
@@ -76,6 +85,7 @@ class Edge(BaseModel):
     to_id: str
     label: str | None = None
     style: EdgeStyle = EdgeStyle.SOLID
+    route: RouteStyle | None = None  # None = follow the diagram
 
 
 class Subgraph(BaseModel):
@@ -159,6 +169,7 @@ class NodeMetadata(BaseModel):
     component_type: str | None = None
     color: str | None = None
     planned: bool = False
+    shape: ShapeType = ShapeType.RECTANGLE
     element_ids: list[str] = Field(default_factory=list)
 
 
@@ -168,6 +179,8 @@ class ConnectionMetadata(BaseModel):
     from_id: str
     to_id: str
     label: str | None = None
+    style: EdgeStyle = EdgeStyle.SOLID
+    route: RouteStyle | None = None
     element_id: str | None = None
 
 
@@ -182,6 +195,10 @@ class DiagramMetadata(BaseModel):
     direction: Direction = Direction.TOP_DOWN
     nodes: dict[str, NodeMetadata] = Field(default_factory=dict)
     connections: list[ConnectionMetadata] = Field(default_factory=list)
+    subgraphs: list[Subgraph] = Field(default_factory=list)
+    # Files written before these fields existed keep the look they had.
+    theme: ThemeName = ThemeName.DEFAULT
+    arrows: RouteStyle = RouteStyle.CURVED
 
 
 # ---------------------------------------------------------------------------

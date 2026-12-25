@@ -42,10 +42,30 @@ class Theme:
 
     # Rendering style
     roughness: int = 1  # 0 = clean lines, 1 = hand-drawn
+    # One box style for every component: logo above the name, no badge, no
+    # per-technology colours, and a cylinder only for data stores.
+    uniform: bool = False
     font_family: int = 1  # 1 = Virgil (hand-drawn), 2 = Helvetica, 3 = Cascadia
 
 
 THEMES: dict[ThemeName, Theme] = {
+    ThemeName.CLEAN: Theme(
+        name=ThemeName.CLEAN,
+        canvas_background="#ffffff",
+        default_bg="#ffffff",
+        default_stroke="#334155",
+        default_text="#1e293b",
+        arrow_stroke="#64748b",
+        arrow_label_color="#475569",
+        badge_bg="#e2e8f0",
+        badge_text="#334155",
+        group_bg="#f8fafc",
+        group_stroke="#94a3b8",
+        group_label_color="#64748b",
+        roughness=0,
+        font_family=2,
+        uniform=True,
+    ),
     ThemeName.DEFAULT: Theme(
         name=ThemeName.DEFAULT,
         canvas_background="#ffffff",

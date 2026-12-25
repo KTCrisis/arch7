@@ -25,11 +25,17 @@ from arch7_mcp.core.models import (
     NodeMetadata,
     PositionedEdge,
     PositionedNode,
+    RouteStyle,
     ShapeType,
     Subgraph,
     ThemeName,
 )
 from arch7_mcp.core.themes import Theme, darken_hex, get_theme
+from arch7_mcp.engine.layout import (
+    UNIFORM_CYLINDER_CAP,
+    UNIFORM_ICON_SIZE,
+    uniform_shape,
+)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -351,6 +357,146 @@ def _make_cylinder_h(
     return elements
 
 
+def _text_element(
+    text: str,
+    center_x: float,
+    y: float,
+    font_size: int,
+    theme: Theme,
+    *,
+    container_id: str,
+    vertical_align: str = "middle",
+) -> dict[str, Any]:
+    width, height = _measure_text(text, font_size, theme.font_family)
+    el = _base_element(
+        "text", center_x - width / 2, y, width, height,
+        stroke_color=theme.default_text, roughness=0,
+    )
+    el.update(
+        {
+            "text": text,
+            "fontSize": font_size,
+            "fontFamily": theme.font_family,
+            "textAlign": "center",
+            "verticalAlign": vertical_align,
+            "containerId": container_id,
+            "originalText": text,
+            "autoResize": True,
+            "lineHeight": _LINE_HEIGHT,
+        }
+    )
+    return el
+
+
+def _make_uniform_cylinder(
+    pn: PositionedNode, stroke: str, background: str, group_id: str, stroke_style: str
+) -> list[dict[str, Any]]:
+    """A filled can: one closed outline with a round bottom, and a lid."""
+    w, h, cap = pn.width, pn.height, UNIFORM_CYLINDER_CAP
+    steps = 32
+    bottom = [
+        [
+            round(w / 2 + w / 2 * math.cos(math.pi * k / steps), 2),
+            round(h - cap + cap / 2 * math.sin(math.pi * k / steps), 2),
+        ]
+        for k in range(steps + 1)
+    ]
+    body = _base_element(
+        "line", pn.x, pn.y + cap / 2, w, h - cap / 2,
+        stroke_color=stroke, background_color=background, roughness=0, stroke_style=stroke_style,
+    )
+    body["roundness"] = None
+    body["points"] = [[0, 0], [w, 0], *bottom, [0, 0]]
+    for key in (
+        "lastCommittedPoint", "startBinding", "endBinding", "startArrowhead", "endArrowhead",
+    ):
+        body[key] = None
+    lid = _base_element(
+        "ellipse", pn.x, pn.y, w, cap,
+        stroke_color=stroke, background_color=background, roughness=0, stroke_style=stroke_style,
+    )
+    lid["roundness"] = None
+    for el in (body, lid):
+        el["groupIds"] = [group_id]
+    return [body, lid]
+
+
+def _make_uniform_shape(
+    pn: PositionedNode,
+    theme: Theme,
+    files: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Build a node for uniform themes: same box, logo above the name."""
+    node = pn.node
+    shape = uniform_shape(node)
+    background = node.color or theme.default_bg
+    stroke = darken_hex(node.color, 0.55) if node.color else theme.default_stroke
+    stroke_style = "dashed" if node.planned else "solid"
+    is_cylinder = shape in (ShapeType.CYLINDER_V, ShapeType.CYLINDER_H)
+    group_id = _uid()
+
+    # Cylinders keep an invisible rectangle underneath: arrows attach to it.
+    shape_el = _base_element(
+        "rectangle" if is_cylinder else _excalidraw_shape_type(shape),
+        pn.x, pn.y, pn.width, pn.height,
+        stroke_color="transparent" if is_cylinder else stroke,
+        background_color="transparent" if is_cylinder else background,
+        stroke_style=stroke_style,
+        roughness=0,
+        custom_data={"node_id": node.id},
+    )
+    shape_el["groupIds"] = [group_id]
+    extras: list[dict[str, Any]] = []
+    top = pn.y
+    if shape == ShapeType.CYLINDER_V:
+        extras.extend(_make_uniform_cylinder(pn, stroke, background, group_id, stroke_style))
+        top += UNIFORM_CYLINDER_CAP * 0.75
+    elif shape == ShapeType.CYLINDER_H:
+        extras.extend(
+            _make_cylinder_h(pn.x, pn.y, pn.width, pn.height, stroke, group_id, roughness=0)
+        )
+
+    icon_url = get_icon_data_url(node.label, node.component_type) if files is not None else None
+    _, label_h = _measure_text(node.label, FONT_SIZE, theme.font_family)
+    gap = 8.0
+    content_h = label_h + (UNIFORM_ICON_SIZE + gap if icon_url else 0)
+    y = top + (pn.y + pn.height - top - content_h) / 2
+    center_x = pn.x + pn.width / 2
+
+    if icon_url and files is not None:
+        file_id = _uid()
+        files[file_id] = {
+            "mimeType": "image/svg+xml",
+            "id": file_id,
+            "dataURL": icon_url,
+            "created": 1,
+            "lastRetrieved": 1,
+        }
+        icon_el = _base_element(
+            "image", center_x - UNIFORM_ICON_SIZE / 2, y, UNIFORM_ICON_SIZE, UNIFORM_ICON_SIZE,
+            stroke_color="transparent", roughness=0,
+        )
+        icon_el.update({"status": "saved", "fileId": file_id, "scale": [1, 1], "roundness": None})
+        icon_el["groupIds"] = [group_id]
+        extras.append(icon_el)
+        y += UNIFORM_ICON_SIZE + gap
+
+    label = _text_element(
+        node.label, center_x, y, FONT_SIZE, theme,
+        container_id=shape_el["id"],
+        # Excalidraw re-centres bound text on edit: keep it clear of the logo.
+        vertical_align="bottom" if icon_url or is_cylinder else "middle",
+    )
+    label["groupIds"] = [group_id]
+    shape_el["boundElements"].append({"id": label["id"], "type": "text"})
+    extras.append(label)
+
+    if node.planned:
+        for el in (shape_el, *extras):
+            el["opacity"] = 60
+    return shape_el, extras
+
+
 def _make_shape(
     pn: PositionedNode,
     theme: Theme,
@@ -361,6 +507,9 @@ def _make_shape(
     Returns (shape_element, [extra_elements]).
     If *files* dict is provided, icon file entries are added to it.
     """
+    if theme.uniform:
+        return _make_uniform_shape(pn, theme, files)
+
     node = pn.node
     style = detect_component(node.label, node.component_type)
     has_badge = bool(style.badge)
@@ -578,6 +727,7 @@ def _make_arrow(
     theme: Theme,
     direction: Direction,
     node_rects: dict[str, PositionedNode] | None = None,
+    arrows: RouteStyle = RouteStyle.CURVED,
 ) -> list[dict[str, Any]]:
     """Build an arrow element with optional label text.
 
@@ -618,6 +768,15 @@ def _make_arrow(
     arrow_el["startArrowhead"] = None
     arrow_el["endArrowhead"] = "arrow"
     arrow_el["roundness"] = {"type": 2}
+    route = RouteStyle.CURVED if arrows == RouteStyle.CURVED else (edge.route or arrows)
+    if route != RouteStyle.CURVED:
+        arrow_el["roundness"] = None
+        arrow_el["endArrowhead"] = "triangle"
+    if route == RouteStyle.ELBOW:
+        # Excalidraw's own elbow arrows: they keep right angles when a box moves.
+        arrow_el.update(
+            {"elbowed": True, "fixedSegments": None, "startIsSpecial": None, "endIsSpecial": None}
+        )
 
     # Derive fixedPoints from the actual arrow coordinates so they're
     # perfectly consistent with the rendered line (no mismatch).
@@ -628,6 +787,13 @@ def _make_arrow(
         node_rects.get(edge.from_id) if node_rects else None,
         node_rects.get(edge.to_id) if node_rects else None,
     )
+
+    if route != RouteStyle.CURVED and node_rects:
+        # These arrows may use any side, not only the ones the direction implies.
+        start_fp = _side_fixed_point((arrow_x, arrow_y), node_rects[edge.from_id])
+        end_fp = _side_fixed_point(
+            (arrow_x + points[-1][0], arrow_y + points[-1][1]), node_rects[edge.to_id]
+        )
 
     from_el = node_elements.get(edge.from_id)
     to_el = node_elements.get(edge.to_id)
@@ -656,7 +822,11 @@ def _make_arrow(
         font_family = theme.font_family
         lw, lh = _measure_text(edge.label, FONT_SIZE - 2, font_family)
         label_id = _uid()
-        mx, my = _path_arc_midpoint(points)
+        mx, my = (
+            _longest_segment_midpoint(points)
+            if route == RouteStyle.ELBOW
+            else _path_arc_midpoint(points)
+        )
         mid_x = arrow_x + mx - lw / 2
         mid_y = arrow_y + my - lh / 2
 
@@ -687,6 +857,19 @@ def _make_arrow(
         elements.append(label_el)
 
     return elements
+
+
+def _longest_segment_midpoint(points: list[list[float]]) -> tuple[float, float]:
+    """Middle of the longest run, where a label has the most room."""
+    p, q = max(zip(points, points[1:]), key=lambda s: math.dist(s[0], s[1]))
+    return ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+
+
+def _side_fixed_point(xy: tuple[float, float], pn: PositionedNode) -> list[float]:
+    """Position of *xy* on the node's box, as Excalidraw ratios."""
+    ratios = ((xy[0] - pn.x) / pn.width, (xy[1] - pn.y) / pn.height)
+    # Excalidraw avoids exactly 0.5, where the side would be ambiguous.
+    return [0.5001 if abs(r - 0.5) < 1e-4 else round(min(max(r, 0.0), 1.0), 4) for r in ratios]
 
 
 def _path_arc_midpoint(points: list[list[float]]) -> tuple[float, float]:
@@ -949,6 +1132,7 @@ def build_excalidraw_file(
     layout: LayoutResult,
     theme_name: ThemeName | str = ThemeName.DEFAULT,
     direction: Direction = Direction.LEFT_RIGHT,
+    arrows: RouteStyle = RouteStyle.CURVED,
 ) -> dict[str, Any]:
     """Assemble a complete .excalidraw JSON document from a LayoutResult."""
     theme = get_theme(theme_name)
@@ -962,8 +1146,14 @@ def build_excalidraw_file(
         shape_el, extras = _make_shape(pn, theme, files=icon_files)
         node_elements[pn.node.id] = shape_el
         node_rects[pn.node.id] = pn
+        # Excalidraw moves bound text right above its container. The filled can
+        # must sit below that container, or it hides the name.
+        can = [
+            el for el in extras if theme.uniform and el["type"] in ("line", "ellipse")
+        ]
+        all_elements.extend(can)
         all_elements.append(shape_el)
-        all_elements.extend(extras)
+        all_elements.extend(el for el in extras if el not in can)
 
     # Subgraph containers (rendered behind nodes).
     # Process in topological order: leaf subgraphs first so parent containers
@@ -985,10 +1175,19 @@ def build_excalidraw_file(
     all_elements = subgraph_elements + all_elements
 
     for pe in layout.edges:
-        arrow_els = _make_arrow(pe, node_elements, theme, direction, node_rects)
+        arrow_els = _make_arrow(pe, node_elements, theme, direction, node_rects, arrows)
         all_elements.extend(arrow_els)
 
-    metadata = _build_metadata(layout, direction)
+    # Older renderers (@excalidraw/utils, used by Kroki and press7) place text by
+    # its baseline and draw it too high when the field is missing. They also read
+    # corners from strokeSharpness. Current versions ignore both fields.
+    for el in all_elements:
+        if el["type"] == "text":
+            line = el["fontSize"] * _LINE_HEIGHT
+            el["baseline"] = round(el["height"] - (line - el["fontSize"]) / 2 - el["fontSize"] * 0.2)
+        el["strokeSharpness"] = "round" if el["roundness"] else "sharp"
+
+    metadata = _build_metadata(layout, direction, theme.name, arrows)
 
     return {
         "type": "excalidraw",
@@ -1008,7 +1207,12 @@ def build_excalidraw_file(
     }
 
 
-def _build_metadata(layout: LayoutResult, direction: Direction) -> DiagramMetadata:
+def _build_metadata(
+    layout: LayoutResult,
+    direction: Direction,
+    theme: ThemeName = ThemeName.DEFAULT,
+    arrows: RouteStyle = RouteStyle.CURVED,
+) -> DiagramMetadata:
     """Build the metadata block for stateful editing."""
     nodes_meta: dict[str, NodeMetadata] = {}
     for pn in layout.nodes:
@@ -1018,6 +1222,7 @@ def _build_metadata(layout: LayoutResult, direction: Direction) -> DiagramMetada
             component_type=pn.node.component_type,
             color=pn.node.color,
             planned=pn.node.planned,
+            shape=pn.node.shape,
             element_ids=[],
         )
 
@@ -1028,6 +1233,8 @@ def _build_metadata(layout: LayoutResult, direction: Direction) -> DiagramMetada
                 from_id=pe.edge.from_id,
                 to_id=pe.edge.to_id,
                 label=pe.edge.label,
+                style=pe.edge.style,
+                route=pe.edge.route,
             )
         )
 
@@ -1036,6 +1243,9 @@ def _build_metadata(layout: LayoutResult, direction: Direction) -> DiagramMetada
         direction=direction,
         nodes=nodes_meta,
         connections=connections_meta,
+        subgraphs=layout.subgraphs,
+        theme=theme,
+        arrows=arrows,
     )
 
 

@@ -1,7 +1,7 @@
 """Technology icon library for architecture diagrams.
 
-SVG paths sourced from simple-icons (CC0 license).
-Each icon is a 24x24 viewBox single-path SVG.
+Brand logos come from simple-icons (CC0), generic glyphs from lucide (ISC).
+Every icon is drawn in a 24x24 viewBox.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import base64
 import hashlib
 import re
 
-from arch7_mcp.core.components import detect_component
+from arch7_mcp.core.icon_data import BRANDS, GLYPHS
 
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
 
@@ -254,15 +254,15 @@ _ICON_PATHS: dict[str, tuple[str, str]] = {
 # ---------------------------------------------------------------------------
 
 _COMPONENT_TO_ICON: dict[str, str] = {
-    "bigquery": "googlecloud",
-    "bq": "googlecloud",
+    "bigquery": "googlebigquery",
+    "bq": "googlebigquery",
     "cassandra": "apachecassandra",
     "cloud armor": "googlecloud",
     "cloud function": "googlecloud",
     "cloud functions": "googlecloud",
     "cloud run": "googlecloud",
     "cloud sql": "googlecloud",
-    "cloud storage": "googlecloud",
+    "cloud storage": "googlecloudstorage",
     "cloudarmor": "googlecloud",
     "cloudrun": "googlecloud",
     "cloudsql": "googlecloud",
@@ -272,11 +272,12 @@ _COMPONENT_TO_ICON: dict[str, str] = {
     "elastic": "elastic",
     "elasticsearch": "elastic",
     "gcf": "googlecloud",
-    "gcs": "googlecloud",
+    "gcs": "googlecloudstorage",
     "gcp": "googlecloud",
-    "gke": "googlecloud",
+    "gke": "kubernetes",
+    "google kubernetes engine": "kubernetes",
     "google cloud": "googlecloud",
-    "google cloud storage": "googlecloud",
+    "google cloud storage": "googlecloudstorage",
     "googlecloud": "googlecloud",
     "grafana": "grafana",
     "graphql": "graphql",
@@ -295,8 +296,9 @@ _COMPONENT_TO_ICON: dict[str, str] = {
     "postgresql": "postgresql",
     "prometheus": "prometheus",
     "psc": "googlecloud",
-    "pub/sub": "googlecloud",
-    "pubsub": "googlecloud",
+    "pub/sub": "googlepubsub",
+    "pubsub": "googlepubsub",
+    "cloud pubsub": "googlepubsub",
     "python": "python",
     "rabbit": "rabbitmq",
     "rabbitmq": "rabbitmq",
@@ -362,6 +364,76 @@ _COMPONENT_TO_ICON: dict[str, str] = {
     "lambda": "awslambda",
     "microsoft azure": "microsoftazure",
     "sqs": "amazonsqs",
+    # Gateways, identity, platforms
+    "kong": "kong",
+    "kong gateway": "kong",
+    "kong ai gateway": "kong",
+    "kong konnect": "kong",
+    "konnect": "kong",
+    "keycloak": "keycloak",
+    "supabase": "supabase",
+    "fastapi": "fastapi",
+    "next.js": "nextdotjs",
+    "nextjs": "nextdotjs",
+    "react": "react",
+    "sap": "sap",
+    "github": "github",
+    "gitlab": "gitlab",
+    "gmail": "gmail",
+    "google drive": "googledrive",
+    "jaeger": "jaeger",
+    # Data and streaming
+    "spanner": "googlecloudspanner",
+    "snowflake": "snowflake",
+    "databricks": "databricks",
+    "nats": "natsdotio",
+    "pulsar": "apachepulsar",
+    "qdrant": "qdrant",
+    "milvus": "milvus",
+    "schema registry": "apachekafka",
+    "kafka connect": "apachekafka",
+    # AI
+    "anthropic": "anthropic",
+    "claude": "claude",
+    "gemini": "googlegemini",
+    "mistral": "mistralai",
+    "ollama": "ollama",
+    "huggingface": "huggingface",
+    "hugging face": "huggingface",
+    "langchain": "langchain",
+    "langgraph": "langgraph",
+    "crewai": "crewai",
+    "n8n": "n8n",
+    "mcp": "modelcontextprotocol",
+    "mcp server": "modelcontextprotocol",
+    # Generic roles
+    "agent": "bot",
+    "llm": "brain",
+    "rag": "search",
+    "vector": "database",
+    "vector db": "database",
+    "vectordb": "database",
+    "database": "database",
+    "server": "server",
+    "user": "user",
+    "human": "user",
+    "client": "user",
+    "users": "users",
+    "browser": "globe",
+    "web": "globe",
+    "frontend": "globe",
+    "mobile": "smartphone",
+    "desktop": "monitor",
+    "document": "file-text",
+    "folder": "folder",
+    "email": "mail",
+    "workflow": "workflow",
+    "monitoring": "activity",
+    "policy": "shield-check",
+    "secret": "key-round",
+    "network": "network",
+    "api": "route",
+    "function": "zap",
 }
 
 
@@ -370,13 +442,21 @@ _COMPONENT_TO_ICON: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 _SVG_CACHE: dict[str, str] = {}
+_GLYPH_COLOR = "334155"
 
 
 def _build_svg(slug: str) -> str | None:
     """Build a complete SVG string for the given icon slug."""
-    if slug not in _ICON_PATHS:
+    if slug in GLYPHS:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+            f'stroke="#{_GLYPH_COLOR}" stroke-width="1.75" stroke-linecap="round" '
+            f'stroke-linejoin="round">{GLYPHS[slug]}</svg>'
+        )
+    entry = _ICON_PATHS.get(slug) or BRANDS.get(slug)
+    if entry is None:
         return None
-    color, path_d = _ICON_PATHS[slug]
+    color, path_d = entry
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
         f'<path d="{path_d}" fill="#{color}"/>'

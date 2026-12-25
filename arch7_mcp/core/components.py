@@ -711,6 +711,14 @@ def detect_component(label: str, explicit_type: str | None = None) -> ComponentS
     return DEFAULT_STYLE
 
 
+_DATASTORE_CATEGORIES = {"Database", "Cache", "GCP Data", "Vector Store"}
+
+
+def is_datastore(style: ComponentStyle) -> bool:
+    """True for components that hold data, drawn as cylinders."""
+    return style.category in _DATASTORE_CATEGORIES
+
+
 def list_components() -> dict[str, list[str]]:
     """Return all registered components grouped by category."""
     by_category: dict[str, list[str]] = {}

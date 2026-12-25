@@ -8,7 +8,7 @@ to an accumulator list that the MCP tool can surface in its response.
 
 from __future__ import annotations
 
-from arch7_mcp.core.models import Direction, EdgeStyle, ShapeType
+from arch7_mcp.core.models import Direction, EdgeStyle, RouteStyle, ShapeType
 
 # ---------------------------------------------------------------------------
 # Enum parsing with fallback
@@ -32,6 +32,15 @@ _EDGE_ALIASES: dict[str, EdgeStyle] = {
     "dot": EdgeStyle.DOTTED,
     "bold": EdgeStyle.THICK,
     "heavy": EdgeStyle.THICK,
+}
+
+_ROUTE_ALIASES: dict[str, RouteStyle] = {
+    "right-angle": RouteStyle.ELBOW,
+    "orthogonal": RouteStyle.ELBOW,
+    "angles": RouteStyle.ELBOW,
+    "direct": RouteStyle.STRAIGHT,
+    "line": RouteStyle.STRAIGHT,
+    "curve": RouteStyle.CURVED,
 }
 
 _DIRECTION_ALIASES: dict[str, Direction] = {
@@ -85,6 +94,27 @@ def parse_edge_style(
         prefix = f"{context}: " if context else ""
         warnings.append(f"{prefix}unknown edge style '{value}', using solid")
     return EdgeStyle.SOLID
+
+
+def parse_route(
+    value: str | None,
+    warnings: list[str] | None = None,
+    context: str = "",
+) -> RouteStyle | None:
+    """Parse an arrow route with aliases; None when absent or unknown."""
+    if not value:
+        return None
+    key = value.lower().strip()
+    try:
+        return RouteStyle(key)
+    except ValueError:
+        pass
+    if key in _ROUTE_ALIASES:
+        return _ROUTE_ALIASES[key]
+    if warnings is not None:
+        prefix = f"{context}: " if context else ""
+        warnings.append(f"{prefix}unknown arrow route '{value}', ignored")
+    return None
 
 
 def parse_direction(

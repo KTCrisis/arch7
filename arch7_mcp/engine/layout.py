@@ -17,7 +17,7 @@ from grandalf.graphs import Graph as GGraph
 from grandalf.graphs import Vertex as GVertex
 from grandalf.layouts import SugiyamaLayout
 
-from arch7_mcp.core.components import DEFAULT_STYLE as _DEFAULT_STYLE, detect_component
+from arch7_mcp.core.components import DEFAULT_STYLE as _DEFAULT_STYLE, detect_component, is_datastore
 from arch7_mcp.core.icons import has_icon
 from arch7_mcp.core.models import (
     DiagramGraph,
@@ -28,8 +28,12 @@ from arch7_mcp.core.models import (
     Node,
     PositionedEdge,
     PositionedNode,
+    RouteStyle,
     ShapeType,
+    ThemeName,
 )
+from arch7_mcp.core.themes import get_theme
+from arch7_mcp.engine import routing
 
 # ---------------------------------------------------------------------------
 # Sizing
@@ -136,6 +140,39 @@ def _estimate_node_size(node: Node) -> tuple[float, float]:
     return width, height
 
 
+# Uniform theme: logo above the name, same box for every component.
+UNIFORM_MIN_WIDTH = 130.0
+UNIFORM_HEIGHT = 60.0
+UNIFORM_ICON_SIZE = 36.0
+UNIFORM_ICON_HEIGHT = 96.0
+UNIFORM_CYLINDER_CAP = 16.0
+
+
+def _uniform_node_size(node: Node) -> tuple[float, float]:
+    lines = node.label.split("\n")
+    width = max(max(len(line) for line in lines) * CHAR_WIDTH + PADDING_H, UNIFORM_MIN_WIDTH)
+    icon = has_icon(node.label, node.component_type)
+    height = (UNIFORM_ICON_HEIGHT if icon else UNIFORM_HEIGHT) + (len(lines) - 1) * LINE_HEIGHT
+    shape = uniform_shape(node)
+    if shape == ShapeType.CYLINDER_V:
+        height += UNIFORM_CYLINDER_CAP
+    elif shape in (ShapeType.DIAMOND, ShapeType.ELLIPSE, ShapeType.CIRCLE):
+        # The usable area of these shapes is about half of their box.
+        width, height = width * 1.4, height * 1.5
+    if shape == ShapeType.CIRCLE:
+        width = height = max(width, height)
+    return width, height
+
+
+def uniform_shape(node: Node) -> ShapeType:
+    """The requested shape, else a cylinder for data stores, else a box."""
+    if node.shape != ShapeType.RECTANGLE:
+        return node.shape
+    if is_datastore(detect_component(node.label, node.component_type)):
+        return ShapeType.CYLINDER_V
+    return ShapeType.RECTANGLE
+
+
 class _VertexData:
     """Attached to each grandalf vertex to carry dimensions."""
 
@@ -168,13 +205,18 @@ def _measure_edge_label_extent(label: str | None, direction: Direction) -> float
 # ---------------------------------------------------------------------------
 
 
-def compute_layout(graph: DiagramGraph) -> LayoutResult:
+def compute_layout(
+    graph: DiagramGraph,
+    theme_name: ThemeName | str = ThemeName.DEFAULT,
+    arrows: RouteStyle = RouteStyle.CURVED,
+) -> LayoutResult:
     """Run Sugiyama layout and return positioned elements.
 
     * Layer gaps adapt to edge label sizes (clamped to
       [MIN_LAYER_GAP, MAX_LAYER_GAP]) so short labels stay compact and
       verbose labels don't explode the canvas.
     * Disconnected sub-graphs are stacked so they never overlap.
+    * Uniform themes keep every node at its natural size (no hub stretching).
     """
     if not graph.nodes:
         return LayoutResult()
@@ -183,10 +225,11 @@ def compute_layout(graph: DiagramGraph) -> LayoutResult:
 
     direction = graph.direction
     horizontal = _is_horizontal(direction)
+    uniform = get_theme(theme_name).uniform
 
     node_sizes: dict[str, tuple[float, float]] = {}
     for node in graph.nodes:
-        node_sizes[node.id] = _estimate_node_size(node)
+        node_sizes[node.id] = _uniform_node_size(node) if uniform else _estimate_node_size(node)
 
     # --- entry-point compression: remove leaf sources from Sugiyama -----
     # Leaf sources (0 incoming, exactly 1 outgoing) waste a full layer.
@@ -275,7 +318,8 @@ def compute_layout(graph: DiagramGraph) -> LayoutResult:
     _apply_adaptive_layer_gaps(positioned_nodes, layout_edges, direction)
 
     # --- stretch hub nodes (fan-out / fan-in gates) ---------------------
-    _stretch_hub_nodes(positioned_nodes, layout_edges, direction)
+    if not uniform:
+        _stretch_hub_nodes(positioned_nodes, layout_edges, direction)
 
     # --- resolve any remaining node-vs-node overlaps --------------------
     _resolve_all_overlaps(positioned_nodes, direction)
@@ -285,12 +329,14 @@ def compute_layout(graph: DiagramGraph) -> LayoutResult:
     _resolve_all_overlaps(positioned_nodes, direction)
 
     # Re-stretch hubs: spacing may have pushed children apart.
-    _stretch_hub_nodes(positioned_nodes, layout_edges, direction)
+    if not uniform:
+        _stretch_hub_nodes(positioned_nodes, layout_edges, direction)
 
     # --- spread siblings whose fan-out labels would collide ---------------
     _spread_for_label_collisions(positioned_nodes, layout_edges, direction)
     _resolve_all_overlaps(positioned_nodes, direction)
-    _stretch_hub_nodes(positioned_nodes, layout_edges, direction)
+    if not uniform:
+        _stretch_hub_nodes(positioned_nodes, layout_edges, direction)
     _resolve_all_overlaps(positioned_nodes, direction)
 
     # --- displace auxiliary nodes to periphery --------------------------
@@ -327,7 +373,10 @@ def compute_layout(graph: DiagramGraph) -> LayoutResult:
         _resolve_all_overlaps(positioned_nodes, direction)
 
     _normalize_positions(positioned_nodes)
-    positioned_edges = _route_edges(graph.edges, positioned_nodes, direction)
+    if arrows == RouteStyle.CURVED:
+        positioned_edges = _route_edges(graph.edges, positioned_nodes, direction)
+    else:
+        positioned_edges = routing.route(graph.edges, positioned_nodes, direction, arrows)
 
     all_x = [pn.x for pn in positioned_nodes]
     all_y = [pn.y for pn in positioned_nodes]
