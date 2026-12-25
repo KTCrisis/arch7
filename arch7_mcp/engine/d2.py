@@ -21,8 +21,8 @@ D2_FORMATS = {".d2"} | RENDER_FORMATS
 RENDER_TIMEOUT = 60
 
 # With D2's default spacing (20), a labelled arrow can be drawn through a box
-# that carries a logo. 60 leaves it a free lane.
-_LAYOUT_ARGS = ["--layout", "elk", "--elk-nodeNode", "60", "--pad", "30"]
+# that carries a logo. 40 leaves it a free lane.
+_LAYOUT_ARGS = ["--layout", "elk", "--elk-nodeNode", "40", "--pad", "30"]
 
 _DIRECTIONS = {
     Direction.LEFT_RIGHT: "right",
@@ -147,7 +147,7 @@ def _node_lines(node: Node, depth: int) -> list[str]:
         # box differently and lets the logo touch the name.
         rows = node.label.split("\n")
         width = max(150, max(len(row) for row in rows) * 11 + 40)
-        height = (130 if shape == "cylinder" else 110) + (len(rows) - 1) * 23
+        height = (120 if shape == "cylinder" else 84) + (len(rows) - 1) * 23
         lines.append(f"{pad}  width: {width}")
         lines.append(f"{pad}  height: {height}")
         lines.append(f"{pad}  icon.near: top-center")
